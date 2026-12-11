@@ -104,7 +104,16 @@ jobs:
                 if r is "AXButton" and target is missing value and l contains "Install only" then set target to el
               end try
             end repeat
-            if target is missing value then return "button not found" & linefeed & tree
+            if target is missing value then
+              set info to "button not found; windows: " & (count of windows)
+              try
+                set info to info & ", elements: " & (count of (entire contents of window 1))
+                set info to info & ", first role: " & (role of item 1 of (entire contents of window 1))
+              on error msg number n
+                set info to info & ", error " & n & ": " & msg
+              end try
+              return info & linefeed & tree
+            end if
             click target
             return "clicked" & linefeed & tree
           end tell
