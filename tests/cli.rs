@@ -16,6 +16,14 @@ echo "PLUGINS=${CLAUDE_CODE_PLUGIN_DIRS-unset}"
 echo "ARGS=$*"
 "#;
 
+/// Passes on where coverage data goes (`cargo llvm-cov`), which `env_clear` would drop.
+fn keep_coverage_env(c: &mut Command) -> &mut Command {
+    if let Some(v) = std::env::var_os("LLVM_PROFILE_FILE") {
+        c.env("LLVM_PROFILE_FILE", v);
+    }
+    c
+}
+
 struct Env {
     _tmp: TempDir,
     home: PathBuf,
@@ -42,6 +50,7 @@ impl Env {
             .env("PATH", format!("{}:/usr/bin:/bin", self.bin.display()))
             .current_dir(&self.home)
             .stdin(Stdio::null());
+        keep_coverage_env(&mut c);
         c
     }
 
@@ -617,8 +626,8 @@ fn shell_function_works_in_bash_and_zsh() {
     for (shell, rc) in [("bash", ".bashrc"), ("zsh", ".zshrc")] {
         e.ok(&["replace-claude-command", "--shell", shell, "--yes"]);
         let script = format!(". \"$HOME/{rc}\"; claude --flag 'a b'");
-        let out = Command::new(format!("/bin/{shell}"))
-            .env_clear()
+        let mut cmd = Command::new(format!("/bin/{shell}"));
+        let out = keep_coverage_env(cmd.env_clear())
             .env("HOME", &e.home)
             .env(
                 "PATH",

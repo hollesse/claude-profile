@@ -23,6 +23,24 @@ permissions:
   contents: read
 
 jobs:
+  # Line coverage of the test suite on macOS, where the desktop code paths are compiled in.
+  coverage:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup component add llvm-tools-preview
+      - uses: taiki-e/install-action@cargo-llvm-cov
+      - name: Coverage
+        run: |
+          mkdir -p coverage
+          cargo llvm-cov --locked --summary-only | tee coverage/summary.txt
+          cargo llvm-cov report --json --output-path coverage/coverage.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: macos-coverage
+          path: coverage
+
   smoke:
     runs-on: macos-latest
     env:
