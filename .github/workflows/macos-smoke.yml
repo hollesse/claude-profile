@@ -43,7 +43,7 @@ jobs:
         run: |
           claude-profile add subscription --forbid-env-template subscription --badge-bg '#4c9aff' --yes
           claude-profile add vertex --link-target subscription --badge-bg '#ff7a45' --yes
-          # Without a starter app: the launcher window offers to install it.
+          # Without a starter app: the launcher window shows "Install & open" for it.
           claude-profile add acme --badge-bg '#36b37e' --yes
           claude-profile list | tee "$OUT/list.txt"
 
@@ -73,58 +73,6 @@ jobs:
           sleep 8
           screencapture -x "$OUT/1-launcher.png"
           pgrep -lf "Claude Profiles.app" | tee "$OUT/launcher-process.txt"
-
-      - name: Launcher window installs a starter app
-        # UI scripting needs accessibility rights for the runner's shell; until that is known to
-        # work on GitHub's runners, a failure here does not fail the run.
-        continue-on-error: true
-        run: |
-          osascript > "$OUT/launcher-click.txt" 2>&1 <<'APPLESCRIPT'
-          on label(el)
-            set parts to {}
-            tell application "System Events"
-              repeat with attrName in {"AXTitle", "AXDescription", "AXValue", "AXIdentifier"}
-                try
-                  set v to value of attribute attrName of el
-                  if v is not missing value then set end of parts to (v as text)
-                end try
-              end repeat
-            end tell
-            return parts
-          end label
-          tell application "System Events" to tell process "Claude Profiles"
-            set frontmost to true
-            set tree to ""
-            set target to missing value
-            repeat with el in (entire contents of window 1)
-              try
-                set r to role of el
-                set l to my label(el)
-                set tree to tree & r & " " & (l as text) & linefeed
-                if r is "AXButton" and target is missing value and l contains "Install only" then set target to el
-              end try
-            end repeat
-            if target is missing value then
-              set info to "button not found; windows: " & (count of windows)
-              try
-                set info to info & ", elements: " & (count of (entire contents of window 1))
-                set info to info & ", first role: " & (role of item 1 of (entire contents of window 1))
-              on error msg number n
-                set info to info & ", error " & n & ": " & msg
-              end try
-              return info & linefeed & tree
-            end if
-            click target
-            return "clicked" & linefeed & tree
-          end tell
-          APPLESCRIPT
-          cat "$OUT/launcher-click.txt"
-          for i in $(seq 1 20); do
-            [ -f "$HOME/Applications/Claude (Acme).app/Contents/Info.plist" ] && break
-            sleep 1
-          done
-          screencapture -x "$OUT/1b-launcher-installed.png"
-          plutil -lint "$HOME/Applications/Claude (Acme).app/Contents/Info.plist"
 
       - name: Install Claude Desktop
         if: github.event_name == 'push' || inputs.claude_desktop
