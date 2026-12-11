@@ -1,0 +1,105 @@
+name: macOS smoke
+
+# Manual end-to-end check of the macOS-only parts on a real GitHub macOS runner, for working on
+# the project without a Mac: starter apps, the launcher window and, optionally, one Claude Desktop
+# instance per profile. Screenshots, the generated bundles and logs are uploaded as an artifact.
+#
+# Start it with: gh workflow run macos-smoke.yml [-f claude_desktop=false]
+# It also runs on every push that changes this file, so a change to it can be tried on a branch.
+#
+# The runner is a throwaway VM, so this workflow uses its real home directory and ~/Applications,
+# unlike the tests, which must never touch a real home.
+on:
+  push:
+    paths: [.github/workflows/macos-smoke.yml]
+  workflow_dispatch:
+    inputs:
+      claude_desktop:
+        description: "Install Claude Desktop and start an instance per profile"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: macos-latest
+    env:
+      # Fail instead of falling back to the simple picker dialog when swiftc is missing.
+      CLAUDE_PROFILE_REQUIRE_LAUNCHER_UI: "1"
+      OUT: ${{ github.workspace }}/smoke
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build
+        run: |
+          sw_vers
+          cargo build --release --locked
+          echo "$PWD/target/release" >> "$GITHUB_PATH"
+          mkdir -p "$OUT" "$HOME/Applications"
+
+      - name: Profiles
+        run: |
+          claude-profile add subscription --forbid-env-template subscription --badge-bg '#4c9aff' --yes
+          claude-profile add vertex --link-target subscription --badge-bg '#ff7a45' --yes
+          claude-profile list | tee "$OUT/list.txt"
+
+      - name: Starter apps and launcher
+        run: |
+          set -x
+          claude-profile desktop-app subscription --dir "$HOME/Applications"
+          claude-profile desktop-app vertex --dir "$HOME/Applications"
+          claude-profile launcher --dir "$HOME/Applications"
+          ls -la "$HOME/Applications"
+          for app in "$HOME/Applications"/*.app; do
+            plutil -lint "$app/Contents/Info.plist"
+            file "$app/Contents/MacOS/launcher"
+            # The icon must be a valid icns: convert it to PNG for a look at it.
+            sips -s format png "$app/Contents/Resources/AppIcon.icns" \
+              --out "$OUT/icon-$(basename "$app" .app).png" >/dev/null
+          done
+          # The launcher window must be the compiled Swift binary, not the dialog script.
+          file "$HOME/Applications/Claude Profiles.app/Contents/MacOS/launcher" | grep -q 'Mach-O'
+          claude-profile launcher-data --dir "$HOME/Applications" | tee "$OUT/launcher-data.json"
+          claude-profile desktop subscription --dry-run | tee "$OUT/desktop-dry-run.txt"
+          claude-profile desktop vertex --no-app --dry-run | tee -a "$OUT/desktop-dry-run.txt"
+
+      - name: Launcher window
+        run: |
+          open "$HOME/Applications/Claude Profiles.app"
+          sleep 8
+          screencapture -x "$OUT/1-launcher.png"
+          pgrep -lf "Claude Profiles.app" | tee "$OUT/launcher-process.txt"
+
+      - name: Install Claude Desktop
+        if: inputs.claude_desktop != false
+        run: brew install --cask claude
+
+      - name: Claude Desktop per profile
+        if: inputs.claude_desktop != false
+        run: |
+          # Through the starter app (profile icon in the Dock) and directly (regular icon).
+          claude-profile desktop subscription
+          claude-profile desktop vertex --no-app
+          sleep 30
+          screencapture -x "$OUT/2-desktop-instances.png"
+          ps -axo pid,command | grep -E 'Claude\.app/Contents/MacOS/Claude ' | grep -v grep \
+            | tee "$OUT/desktop-processes.txt"
+          # Each profile has its own instance and its own data folder.
+          grep -q -- '--user-data-dir=.*Claude-subscription' "$OUT/desktop-processes.txt"
+          grep -q -- '--user-data-dir=.*Claude-vertex' "$OUT/desktop-processes.txt"
+          ls -d "$HOME/Library/Application Support/Claude-"* | tee "$OUT/data-dirs.txt"
+
+      - name: Collect
+        if: always()
+        run: |
+          screencapture -x "$OUT/3-final.png" || true
+          ditto -c -k --keepParent "$HOME/Applications" "$OUT/Applications.zip" || true
+          cp "$HOME/.config/claude-profiles/profiles.json" "$OUT/" || true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: macos-smoke
+          path: smoke
