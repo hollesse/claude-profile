@@ -222,6 +222,6 @@ Creates `Claude (<Name>).app`, which calls `desktop <id>`. The parentheses conta
 claude-profile launcher [--dir DIR]
 ```
 
-Creates `Claude Profiles.app`: a window with all profiles and their icons that installs missing starter apps and opens the chosen profile. Target folder as for `desktop-app`; that is also where the launcher creates the starter apps. The app has an icon of its own: a fan of profile cards. See [Launcher with profile picker](../guides/desktop.md#launcher-with-profile-picker).
+Creates `Claude Profiles.app`: a window with all profiles and their icons that installs missing starter apps, opens the chosen profile and creates new profiles through `add`. Target folder as for `desktop-app`; that is also where the launcher creates the starter apps. The app has an icon of its own: a fan of profile cards. See [Launcher with profile picker](../guides/desktop.md#launcher-with-profile-picker).
 
 For the three desktop commands see [Claude Desktop per profile](../guides/desktop.md).

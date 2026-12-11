@@ -66,8 +66,24 @@ creates `/Applications/Claude Profiles.app`. The app opens a window with all pro
 - A click on a profile with an installed starter app opens that app – and with it Claude Desktop with the profile icon in the Dock.
 - For a profile without a starter app, "Install & open" creates it in the launcher's folder and then opens it. "Install only" just creates it.
 - While the window is open, the launcher sits in the Dock with its icon. After opening a profile it quits.
+- "New profile…" (or ⌘N) creates a profile, see below.
 
 A starter app counts as installed when it is in the launcher's folder, in `/Applications` or in `~/Applications`. New profiles appear by themselves the next time you open the launcher.
+
+### Creating a profile in the launcher
+
+"New profile…" opens a form with the questions `claude-profile add` asks in the terminal:
+
+- **Name** – letters, digits and `-`, as on the command line.
+- **On start, remove** – the variables of the subscription template (Vertex, gateway, telemetry) or nothing; see [forbid_env](../reference/profiles-json.md).
+- **Badge color** – one of the suggested colors, which skip colors other profiles already use, or a color of your own. The preview shows the badge.
+- **Existing ~/.claude** – only while `~/.claude` is still a real folder: adopt it as this profile (`--adopt`) or keep it and start the profile empty (`--new`).
+- **~/.claude points to** – only if the symlink `~/.claude` is missing while other profiles exist.
+- **Starter app** – install `Claude (<Name>).app` right away.
+
+"Create" runs `claude-profile add <name> … --yes` – the form is the confirmation – and then `claude-profile desktop-app`. Errors are the messages of `claude-profile` itself. An existing symlink `~/.claude` is left as it is; change it with [`claude-profile default`](../reference/commands.md#default).
+
+A launcher created by an older version does not have the button yet: run `claude-profile launcher` again.
 
 ## A different target folder
 

@@ -4,6 +4,11 @@ All notable changes to `claude-profile` are listed here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- `Claude Profiles.app` creates profiles: "New profile…" (or ⌘N) asks for the name, the variables to remove on start, the badge color and – if `~/.claude` is still a real folder – whether to adopt it, then runs `claude-profile add` and optionally installs the starter app. Run `claude-profile launcher` again to get the button in an existing launcher.
+- `launcher-data` also reports the state of `~/.claude` and the badge colors to suggest for a new profile.
+
 ### Fixed
 
 - Claude Desktop started through a starter app (`Claude (<Name>).app`, or `claude-profile desktop <name>`) ran under Rosetta on Apple silicon and took a minute or more to start. `desktop --exec` now starts it natively; existing starter apps benefit without being recreated.
