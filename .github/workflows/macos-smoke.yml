@@ -82,9 +82,9 @@ jobs:
           osascript > "$OUT/launcher-click.txt" 2>&1 <<'APPLESCRIPT'
           on label(el)
             set parts to {}
-            repeat with prop in {"AXTitle", "AXDescription", "AXValue", "AXIdentifier"}
+            repeat with attrName in {"AXTitle", "AXDescription", "AXValue", "AXIdentifier"}
               try
-                set v to value of attribute prop of el
+                set v to value of attribute attrName of el
                 if v is not missing value then set end of parts to (v as text)
               end try
             end repeat
