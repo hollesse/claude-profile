@@ -1,6 +1,7 @@
 //! Claude Desktop per profile (macOS): `desktop`, `desktop-app`, `launcher`.
 
 use crate::registry::Registry;
+use crate::link::{self, LinkState};
 use crate::{badge, color, icon, launch, paths, prompt};
 use anyhow::{bail, Context, Result};
 use std::fs;
@@ -486,7 +487,17 @@ struct LauncherProfile {
     app: Option<PathBuf>,
 }
 
+#[derive(serde::Serialize)]
+struct LauncherColor {
+    label: &'static str,
+    bg: String,
+    fg: String,
+}
+
 /// `claude-profile launcher-data --dir <folder>`: what the launcher's window shows, as JSON.
+///
+/// Besides the profiles, the window learns what it needs to create one with `add`: the state of
+/// `~/.claude` (`symlink`, `real`, `missing` or `other`) and the badge colors to suggest.
 /// A starter app counts as installed if it lives in `dir` or one of the Applications folders.
 pub fn launcher_data(dir: &Path) -> Result<()> {
     let reg = Registry::load()?;
@@ -508,7 +519,20 @@ pub fn launcher_data(dir: &Path) -> Result<()> {
             app: app_dirs.iter().find_map(|d| find_bundle(d, &bundle_id)),
         });
     }
-    println!("{}", serde_json::json!({ "profiles": profiles }));
+    let claude_dir = match link::state()? {
+        LinkState::Symlink { .. } => "symlink",
+        LinkState::RealDir => "real",
+        LinkState::Missing => "missing",
+        LinkState::Other => "other",
+    };
+    let colors: Vec<_> = color::suggestions_for_new(&reg)
+        .into_iter()
+        .map(|(label, b)| LauncherColor { label, bg: b.bg, fg: b.fg })
+        .collect();
+    println!(
+        "{}",
+        serde_json::json!({ "profiles": profiles, "claude_dir": claude_dir, "colors": colors })
+    );
     Ok(())
 }
 

@@ -69,6 +69,13 @@ jobs:
 
       - name: Launcher window
         run: |
+          # The window content as PNG, rendered by the launcher itself: the profiles and the
+          # form for a new profile.
+          LAUNCHER="$HOME/Applications/Claude Profiles.app/Contents/MacOS/launcher"
+          CLAUDE_PROFILE_LAUNCHER_SNAPSHOT="$OUT/launcher-profiles.png" "$LAUNCHER"
+          CLAUDE_PROFILE_LAUNCHER_VIEW=new-profile \
+            CLAUDE_PROFILE_LAUNCHER_SNAPSHOT="$OUT/launcher-new-profile.png" "$LAUNCHER"
+          ls -la "$OUT"/launcher-*.png
           open "$HOME/Applications/Claude Profiles.app"
           sleep 8
           screencapture -x "$OUT/1-launcher.png"

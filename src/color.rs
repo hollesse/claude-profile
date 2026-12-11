@@ -145,6 +145,12 @@ fn used_by_others(reg: &Registry, name: &str) -> Vec<(String, String)> {
         .collect()
 }
 
+/// Color suggestions for a profile that does not exist yet, as the launcher window offers them.
+pub fn suggestions_for_new(reg: &Registry) -> Vec<(&'static str, Badge)> {
+    // No profile ID can be empty, so every existing profile counts as "other".
+    suggestions(reg, "")
+}
+
 /// Suggestions with good contrast; preferably those no other profile uses yet.
 fn suggestions(reg: &Registry, name: &str) -> Vec<(&'static str, Badge)> {
     let used = used_by_others(reg, name);

@@ -811,6 +811,90 @@ fn starter_app_does_not_overwrite_foreign_bundles() {
     assert!(stderr(&out).contains("cannot create"), "{}", stderr(&out));
 }
 
+/// What the launcher window reads before it offers to create a profile.
+fn launcher_data(e: &Env, dir: &Path) -> serde_json::Value {
+    serde_json::from_str(&e.ok(&["launcher-data", "--dir", dir.to_str().unwrap()])).unwrap()
+}
+
+// The launcher's "New profile" form calls `add` with these arguments (see NewProfile.arguments
+// in launcher/Launcher.swift) and then `desktop-app`. They must work without a terminal in
+// every state of ~/.claude the form handles.
+#[test]
+fn launcher_creates_profiles_through_add() {
+    let form = |name: &str, template: &str, bg: &str, extra: &[&str]| -> Vec<String> {
+        let mut args: Vec<String> = ["add", name, "--forbid-env-template", template, "--badge-bg", bg]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        args.extend(["--badge-fg".to_string(), "#000000".to_string()]);
+        args.extend(extra.iter().map(|s| s.to_string()));
+        args.push("--yes".to_string());
+        args
+    };
+    let run = |e: &Env, args: &[String]| {
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        e.ok(&args)
+    };
+
+    // First profile, no ~/.claude yet: the symlink points to it.
+    let e = Env::new();
+    let apps = e.home.join("apps");
+    fs::create_dir_all(&apps).unwrap();
+    let data = launcher_data(&e, &apps);
+    assert_eq!(data["claude_dir"], "missing");
+    assert_eq!(data["profiles"], serde_json::json!([]));
+    let colors = data["colors"].as_array().unwrap();
+    assert!(colors.len() >= 6, "{data}");
+    let first = colors[0]["bg"].as_str().unwrap().to_string();
+    run(&e, &form("Personal", "subscription", &first, &[]));
+    e.ok(&["desktop-app", "personal", "--dir", apps.to_str().unwrap()]);
+    assert!(e.link_target().ends_with(".claude-personal"));
+    let data = launcher_data(&e, &apps);
+    assert_eq!(data["claude_dir"], "symlink");
+    assert_eq!(data["profiles"][0]["name"], "Personal");
+    assert!(data["profiles"][0]["app"].as_str().unwrap().ends_with("Claude (Personal).app"));
+    // A color in use is no longer suggested first.
+    assert_ne!(data["colors"][0]["bg"], first.as_str());
+
+    // Next profile: the symlink stays as it is.
+    run(&e, &form("acme", "none", "#36b37e", &[]));
+    assert!(e.link_target().ends_with(".claude-personal"));
+    let reg = registry(&e);
+    assert_eq!(reg["profiles"]["acme"]["badge"]["bg"], "#36b37e");
+    assert_eq!(reg["profiles"]["acme"]["forbid_env"], serde_json::json!([]));
+    assert!(!reg["profiles"]["personal"]["forbid_env"].as_array().unwrap().is_empty());
+
+    // Symlink missing while profiles exist: the form asks where it should point.
+    fs::remove_file(e.home.join(".claude")).unwrap();
+    assert_eq!(launcher_data(&e, &apps)["claude_dir"], "missing");
+    run(&e, &form("vertex", "none", "#ff7a45", &["--link-target", "acme"]));
+    assert!(e.link_target().ends_with(".claude-acme"));
+
+    // A real ~/.claude: adopt it, or keep it and start empty.
+    for (choice, adopted) in [("--adopt", true), ("--new", false)] {
+        let e = Env::new();
+        fs::create_dir_all(e.home.join(".claude")).unwrap();
+        fs::write(e.home.join(".claude/settings.json"), "{}").unwrap();
+        assert_eq!(launcher_data(&e, &apps)["claude_dir"], "real");
+        run(&e, &form("subscription", "subscription", "#4c9aff", &[choice]));
+        assert_eq!(e.home.join(".claude-subscription/settings.json").is_file(), adopted, "{choice}");
+        assert_eq!(e.home.join(".claude").is_symlink(), adopted, "{choice}");
+    }
+
+    // ~/.claude is a file: the form refuses, and so would add.
+    let e = Env::new();
+    fs::write(e.home.join(".claude"), "").unwrap();
+    assert_eq!(launcher_data(&e, &apps)["claude_dir"], "other");
+
+    // An invalid name comes back as the CLI's message, which the form shows.
+    let e = Env::new();
+    let args = form("no spaces", "none", "#4c9aff", &[]);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let out = e.run(&args);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(stderr(&out).contains("invalid profile name"), "{}", stderr(&out));
+}
+
 // Without swiftc (every platform but macOS) the launcher is a script with a picker dialog.
 #[cfg(not(target_os = "macos"))]
 #[test]

@@ -1,8 +1,8 @@
 // Window of “Claude Profiles.app”: shows the profiles with their icons and which starter app
-// is already installed, installs missing ones and opens them.
+// is already installed, installs missing ones and opens them, and creates new profiles.
 //
 // The app itself knows no profiles. It asks `claude-profile launcher-data` and calls
-// `claude-profile desktop-app` and `open` for everything else. build.rs compiles this file,
+// `claude-profile add`, `claude-profile desktop-app` and `open` for everything else. build.rs compiles this file,
 // the binary is embedded in claude-profile and written into the bundle by
 // `claude-profile launcher`.
 
@@ -22,8 +22,50 @@ struct Profile: Decodable, Identifiable {
     var isInstalled: Bool { app != nil }
 }
 
+/// A badge color the window suggests for a new profile.
+struct BadgeColor: Decodable, Hashable {
+    let label: String
+    let bg: String
+    let fg: String
+}
+
 struct Payload: Decodable {
     let profiles: [Profile]
+    /// State of `~/.claude`: `symlink`, `real`, `missing` or `other`.
+    let claude_dir: String?
+    let colors: [BadgeColor]?
+}
+
+extension Color {
+    /// `#rrggbb`
+    init(hex: String) {
+        let value = UInt64(hex.dropFirst(), radix: 16) ?? 0
+        self.init(
+            red: Double((value >> 16) & 0xff) / 255,
+            green: Double((value >> 8) & 0xff) / 255,
+            blue: Double(value & 0xff) / 255)
+    }
+
+    /// `#rrggbb` in sRGB.
+    var hex: String {
+        let c = NSColor(self).usingColorSpace(.sRGB) ?? .black
+        let v = [c.redComponent, c.greenComponent, c.blueComponent]
+            .map { Int(($0 * 255).rounded()).clamped(to: 0...255) }
+        return String(format: "#%02x%02x%02x", v[0], v[1], v[2])
+    }
+
+    /// Black or white, whichever reads better on this background.
+    var readableText: Color {
+        let c = NSColor(self).usingColorSpace(.sRGB) ?? .black
+        let luminance = 0.2126 * c.redComponent + 0.7152 * c.greenComponent + 0.0722 * c.blueComponent
+        return luminance > 0.5 ? .black : .white
+    }
+}
+
+extension Comparable {
+    func clamped(to range: ClosedRange<Self>) -> Self {
+        min(max(self, range.lowerBound), range.upperBound)
+    }
 }
 
 struct ToolError: LocalizedError {
@@ -72,19 +114,54 @@ enum Tool {
 
 final class Model: ObservableObject {
     @Published var profiles: [Profile] = []
+    @Published var claudeDir = "symlink"
+    @Published var colors: [BadgeColor] = []
     @Published var error: String?
     /// ID of the profile whose starter app is being installed
     @Published var installing: String?
     @Published var isLoaded = false
+    /// The form for a new profile is shown instead of the profiles.
+    @Published var isCreating =
+        ProcessInfo.processInfo.environment["CLAUDE_PROFILE_LAUNCHER_VIEW"] == "new-profile"
+    @Published var isBusy = false
 
     func reload() {
         do {
             let data = try Tool.run(["launcher-data", "--dir", Tool.appsDir])
-            profiles = try JSONDecoder().decode(Payload.self, from: data).profiles
+            let payload = try JSONDecoder().decode(Payload.self, from: data)
+            profiles = payload.profiles
+            claudeDir = payload.claude_dir ?? "symlink"
+            colors = payload.colors ?? []
         } catch {
             self.error = error.localizedDescription
         }
         isLoaded = true
+    }
+
+    /// Creates the profile with `claude-profile add` and, if asked, its starter app with
+    /// `claude-profile desktop-app`. Errors are the messages of claude-profile itself.
+    func create(id: String, arguments: [String], installApp: Bool) {
+        guard !isBusy else { return }
+        isBusy = true
+        error = nil
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = Result {
+                _ = try Tool.run(arguments)
+                if installApp {
+                    _ = try Tool.run(["desktop-app", id, "--dir", Tool.appsDir])
+                }
+            }
+            DispatchQueue.main.async {
+                self.isBusy = false
+                self.reload()
+                switch result {
+                case .failure(let failure):
+                    self.error = failure.localizedDescription
+                case .success:
+                    self.isCreating = false
+                }
+            }
+        }
     }
 
     func install(_ profile: Profile, thenOpen: Bool) {
@@ -206,6 +283,204 @@ struct Tile: View {
     }
 }
 
+/// What the form asks for; turned into the arguments of `claude-profile add`.
+struct NewProfile {
+    enum ExistingDir { case adopt, keep }
+
+    var name = ""
+    /// Remove the subscription template's variables (Vertex, gateway, telemetry) on start.
+    var removeSubscriptionVariables = false
+    var bg = "#4c9aff"
+    var fg = "#000000"
+    /// Only when `~/.claude` is a real directory.
+    var existingDir = ExistingDir.adopt
+    /// Only when the symlink `~/.claude` is missing and other profiles exist; empty: the new one.
+    var linkTarget = ""
+
+    var id: String { name.lowercased() }
+
+    var isValidName: Bool {
+        !name.isEmpty && name.unicodeScalars.allSatisfy {
+            ($0.isASCII && CharacterSet.alphanumerics.contains($0)) || $0 == "-"
+        }
+    }
+
+    /// The call the form makes; `--yes` because the form is the confirmation.
+    func arguments(claudeDir: String, hasProfiles: Bool) -> [String] {
+        var args = [
+            "add", name,
+            "--forbid-env-template", removeSubscriptionVariables ? "subscription" : "none",
+            "--badge-bg", bg, "--badge-fg", fg,
+        ]
+        if claudeDir == "real" {
+            args.append(existingDir == .adopt ? "--adopt" : "--new")
+        }
+        if claudeDir == "missing" && hasProfiles {
+            args += ["--link-target", linkTarget.isEmpty ? id : linkTarget]
+        }
+        args.append("--yes")
+        return args
+    }
+}
+
+struct NewProfileForm: View {
+    @ObservedObject var model: Model
+    @State private var request = NewProfile()
+    @State private var templateTouched = false
+    @State private var custom = Color(hex: "#4c9aff")
+    @State private var isCustom = false
+    @State private var installApp = true
+
+    private var exists: Bool { model.profiles.contains { $0.id == request.id } }
+
+    private var problem: String? {
+        if request.name.isEmpty { return nil }
+        if !request.isValidName { return "Only letters a–z, A–Z, digits and - are allowed." }
+        if exists { return "A profile `\(request.id)` already exists." }
+        return nil
+    }
+
+    private var canCreate: Bool {
+        request.isValidName && !exists && model.claudeDir != "other" && !model.isBusy
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("New profile")
+                    .font(.title2.weight(.semibold))
+                Text("Creates the profile with `claude-profile add` – as in the terminal.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+
+            Form {
+                Section {
+                    TextField("Name", text: $request.name, prompt: Text("e.g. personal, vertex, acme"))
+                        .onChange(of: request.name) { name in
+                            if !templateTouched {
+                                request.removeSubscriptionVariables = name.lowercased() == "subscription"
+                            }
+                        }
+                    if let problem {
+                        Text(problem).font(.caption).foregroundStyle(.red)
+                    } else {
+                        Text("Its own folder ~/.claude-\(request.id.isEmpty ? "<name>" : request.id) with settings, history and login.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+
+                Section {
+                    Picker("On start, remove", selection: Binding(
+                        get: { request.removeSubscriptionVariables },
+                        set: { request.removeSubscriptionVariables = $0; templateTouched = true }
+                    )) {
+                        Text("Vertex, gateway and telemetry variables").tag(true)
+                        Text("Nothing (e.g. for Vertex)").tag(false)
+                    }
+                    .pickerStyle(.radioGroup)
+                }
+
+                Section {
+                    LabeledContent("Badge color") {
+                        HStack(spacing: 8) {
+                            ForEach(model.colors, id: \.self) { color in
+                                Button {
+                                    isCustom = false
+                                    request.bg = color.bg
+                                    request.fg = color.fg
+                                } label: {
+                                    Circle()
+                                        .fill(Color(hex: color.bg))
+                                        .frame(width: 22, height: 22)
+                                        .overlay(Circle().stroke(Color.primary, lineWidth:
+                                            !isCustom && request.bg == color.bg ? 2 : 0))
+                                }
+                                .buttonStyle(.plain)
+                                .help(color.label)
+                            }
+                            ColorPicker("Custom", selection: $custom, supportsOpacity: false)
+                                .labelsHidden()
+                                .help("Custom color")
+                                .onChange(of: custom) { value in
+                                    isCustom = true
+                                    request.bg = value.hex
+                                    request.fg = value.readableText == .black ? "#000000" : "#ffffff"
+                                }
+                        }
+                    }
+                    LabeledContent("Preview") {
+                        Text(" \(request.name.isEmpty ? "profile" : request.name) ")
+                            .font(.system(.body, design: .monospaced).weight(.bold))
+                            .foregroundStyle(Color(hex: request.fg))
+                            .background(Color(hex: request.bg))
+                    }
+                }
+
+                if model.claudeDir == "real" {
+                    Section {
+                        Picker("Your existing ~/.claude", selection: $request.existingDir) {
+                            Text("Adopt it as this profile").tag(NewProfile.ExistingDir.adopt)
+                            Text("Keep it, start the profile empty").tag(NewProfile.ExistingDir.keep)
+                        }
+                        .pickerStyle(.radioGroup)
+                    }
+                } else if model.claudeDir == "missing" && !model.profiles.isEmpty {
+                    Section {
+                        Picker("~/.claude points to", selection: $request.linkTarget) {
+                            Text("the new profile").tag("")
+                            ForEach(model.profiles) { Text($0.name).tag($0.id) }
+                        }
+                    }
+                } else if model.claudeDir == "other" {
+                    Text("~/.claude is neither a folder nor a symlink – please resolve that first.")
+                        .font(.callout).foregroundStyle(.red)
+                }
+
+                Section {
+                    Toggle("Install the starter app “Claude (\(request.name.isEmpty ? "…" : request.name))”",
+                           isOn: $installApp)
+                }
+            }
+            .formStyle(.grouped)
+            .scrollDisabled(true)
+
+            HStack {
+                if model.isBusy { ProgressView().controlSize(.small) }
+                Spacer()
+                Button("Cancel") {
+                    model.error = nil
+                    model.isCreating = false
+                }
+                .keyboardShortcut(.cancelAction)
+                .disabled(model.isBusy || model.profiles.isEmpty && !model.isLoaded)
+                Button("Create") {
+                    model.create(
+                        id: request.id,
+                        arguments: request.arguments(
+                            claudeDir: model.claudeDir, hasProfiles: !model.profiles.isEmpty),
+                        installApp: installApp)
+                }
+                .keyboardShortcut(.defaultAction)
+                .buttonStyle(.borderedProminent)
+                .disabled(!canCreate)
+            }
+        }
+        .onAppear {
+            if let first = model.colors.first {
+                request.bg = first.bg
+                request.fg = first.fg
+            }
+        }
+        .onChange(of: model.colors) { colors in
+            if !isCustom, let first = colors.first {
+                request.bg = first.bg
+                request.fg = first.fg
+            }
+        }
+    }
+}
+
 enum Layout {
     static let tileWidth: CGFloat = 190
     static let spacing: CGFloat = 14
@@ -231,6 +506,41 @@ struct ContentView: View {
     }
 
     var body: some View {
+        Group {
+            if model.isCreating {
+                NewProfileForm(model: model)
+                    .padding(Layout.padding)
+                    .frame(width: 560)
+            } else {
+                profileList
+                    .padding(Layout.padding)
+                    .frame(width: Layout.width(for: model.profiles.count))
+            }
+        }
+        .overlay(alignment: .bottom) {
+            if model.isCreating, let error = model.error {
+                Label(error, systemImage: "exclamationmark.triangle.fill")
+                    .font(.callout)
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+                    .padding(.horizontal, Layout.padding)
+                    .padding(.bottom, 52)
+            }
+        }
+    }
+
+    private var newProfileButton: some View {
+        Button {
+            model.error = nil
+            model.isCreating = true
+        } label: {
+            Label("New profile…", systemImage: "plus")
+        }
+        .disabled(model.installing != nil)
+    }
+
+    private var profileList: some View {
         VStack(spacing: 18) {
             VStack(spacing: 4) {
                 Text("Open Claude Desktop")
@@ -241,16 +551,21 @@ struct ContentView: View {
             }
 
             if model.profiles.isEmpty && model.isLoaded && model.error == nil {
-                Text("No profiles yet.\nCreate one in the terminal: claude-profile add")
-                    .multilineTextAlignment(.center)
+                Text("No profiles yet.")
                     .foregroundStyle(.secondary)
-                    .padding(.vertical, 30)
+                    .padding(.top, 30)
             } else {
                 LazyVGrid(columns: columns, spacing: Layout.spacing) {
                     ForEach(model.profiles) { profile in
                         Tile(profile: profile, model: model)
                     }
                 }
+            }
+
+            if model.profiles.isEmpty {
+                newProfileButton.buttonStyle(.borderedProminent)
+            } else {
+                newProfileButton.buttonStyle(.bordered)
             }
 
             if let error = model.error {
@@ -261,8 +576,6 @@ struct ContentView: View {
                     .textSelection(.enabled)
             }
         }
-        .padding(Layout.padding)
-        .frame(width: Layout.width(for: model.profiles.count))
     }
 }
 
@@ -271,6 +584,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
         // For visual checks during development: save the window content as PNG and quit.
+        // CLAUDE_PROFILE_LAUNCHER_VIEW=new-profile starts with the form for a new profile.
         if let path = ProcessInfo.processInfo.environment["CLAUDE_PROFILE_LAUNCHER_SNAPSHOT"] {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
                 Self.snapshot(to: path)
@@ -305,8 +619,14 @@ struct LauncherApp: App {
         }
         .windowResizability(.contentSize)
         .commands {
-            // One window is enough.
-            CommandGroup(replacing: .newItem) {}
+            // One window is enough; ⌘N creates a profile instead.
+            CommandGroup(replacing: .newItem) {
+                Button("New Profile…") {
+                    model.error = nil
+                    model.isCreating = true
+                }
+                .keyboardShortcut("n")
+            }
         }
     }
 }
