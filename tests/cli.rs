@@ -579,6 +579,52 @@ fn set_writes_and_removes_envrc_block() {
 }
 
 #[test]
+fn set_runs_direnv_allow_when_asked_to() {
+    let e = Env::with_two_profiles();
+    let proj = e.home.join("proj");
+    fs::create_dir_all(proj.join(".git")).unwrap();
+    let marker = e.home.join("direnv-calls");
+    let direnv = |exit: u8| {
+        let script = format!("#!/bin/sh\necho \"$@\" >> '{}'\nexit {exit}\n", marker.display());
+        fs::write(e.bin.join("direnv"), script).unwrap();
+        fs::set_permissions(e.bin.join("direnv"), fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    let set = |args: &[&str]| e.cmd().current_dir(&proj).args(args).output().unwrap();
+
+    // Without direnv: only a warning.
+    let out = set(&["set", "vertex"]);
+    assert!(stderr(&out).contains("direnv is not installed"), "{}", stderr(&out));
+    assert!(stdout(&out).contains("do not commit .envrc"), "inside a git repository");
+
+    // direnv without a hook, no terminal and no --yes: a hint instead of a question.
+    direnv(0);
+    let out = set(&["set", "subscription"]);
+    assert!(stderr(&out).contains("no direnv hook found"), "{}", stderr(&out));
+    assert!(stdout(&out).contains("Next: run `direnv allow`"), "{}", stdout(&out));
+    assert!(!marker.exists());
+
+    // --yes runs it.
+    fs::write(e.home.join(".zshrc"), "eval \"$(direnv hook zsh)\"\n").unwrap();
+    let out = set(&["set", "vertex", "--yes"]);
+    assert!(out.status.success());
+    assert!(!stderr(&out).contains("no direnv hook"), "{}", stderr(&out));
+    assert_eq!(read(&marker), "allow\n");
+
+    // A failing direnv is reported, the .envrc is written anyway.
+    direnv(1);
+    let out = set(&["set", "subscription", "--yes"]);
+    assert!(out.status.success());
+    assert!(stderr(&out).contains("`direnv allow` failed"), "{}", stderr(&out));
+    assert!(read(&proj.join(".envrc")).contains("CLAUDE_PROFILE=subscription"));
+
+    // Unset without a block: nothing to do.
+    let out = set(&["set", "--unset", "--yes"]);
+    assert!(out.status.success());
+    let out = set(&["set", "--unset", "--yes"]);
+    assert!(stdout(&out).contains("nothing to do"), "{}", stdout(&out));
+}
+
+#[test]
 fn replace_claude_command_is_idempotent_and_removable() {
     let e = Env::with_two_profiles();
     let rc = e.home.join(".zshrc");
@@ -713,6 +759,129 @@ fn desktop_prefers_an_installed_starter_app() {
     // --no-app: Claude.app directly, as without a starter app.
     let so = e.ok(&["desktop", "vertex", "--dry-run", "--no-app"]);
     assert!(so.starts_with("/usr/bin/open -n -a Claude --env CLAUDE_CONFIG_DIR="), "{so}");
+}
+
+#[test]
+fn desktop_uses_a_custom_data_folder_from_the_registry() {
+    let e = Env::with_two_profiles();
+    let file = e.home.join(".config/claude-profiles/profiles.json");
+    let mut reg: serde_json::Value = serde_json::from_str(&read(&file)).unwrap();
+    reg["profiles"]["vertex"]["desktop_user_data_dir"] = "~/desktop-data/vertex".into();
+    fs::write(&file, reg.to_string()).unwrap();
+    let so = e.ok(&["desktop", "vertex", "--dry-run", "--no-app"]);
+    let expected = format!("--user-data-dir={}", e.home.join("desktop-data/vertex").display());
+    assert!(so.contains(&expected), "{so}");
+}
+
+#[test]
+fn starter_app_follows_a_new_display_name() {
+    let e = Env::with_two_profiles();
+    let apps = e.home.join("apps");
+    fs::create_dir_all(&apps).unwrap();
+    let dir = apps.to_str().unwrap();
+    e.ok(&["desktop-app", "vertex", "--dir", dir]);
+    e.ok(&["rename", "vertex", "VERTEX"]);
+    let so = e.ok(&["desktop-app", "vertex", "--dir", dir]);
+    assert!(so.contains("Claude (VERTEX).app"), "{so}");
+    // Renamed, not duplicated.
+    assert!(apps.join("Claude (VERTEX).app/Contents/Info.plist").is_file());
+    assert!(!apps.join("Claude (Vertex).app").exists());
+}
+
+#[test]
+fn starter_app_does_not_overwrite_foreign_bundles() {
+    let e = Env::with_two_profiles();
+    let apps = e.home.join("apps");
+    let foreign = apps.join("Claude (Vertex).app/Contents");
+    fs::create_dir_all(&foreign).unwrap();
+    fs::write(foreign.join("Info.plist"), "<plist/>").unwrap();
+    let out = e.run(&["desktop-app", "vertex", "--dir", apps.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(stderr(&out).contains("was not created by claude-profile"), "{}", stderr(&out));
+    assert_eq!(read(&foreign.join("Info.plist")), "<plist/>");
+    // A folder that cannot be created is reported with a hint.
+    let file = e.home.join("not-a-dir");
+    fs::write(&file, "").unwrap();
+    let out = e.run(&["desktop-app", "vertex", "--dir", file.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(stderr(&out).contains("cannot create"), "{}", stderr(&out));
+}
+
+// Without swiftc (every platform but macOS) the launcher is a script with a picker dialog.
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn launcher_without_window_falls_back_to_the_picker_dialog() {
+    let e = Env::with_two_profiles();
+    let apps = e.home.join("apps");
+    fs::create_dir_all(&apps).unwrap();
+    let dir = apps.to_str().unwrap();
+    let so = e.ok(&["launcher", "--dir", dir]);
+    assert!(so.contains("Claude Profiles.app"), "{so}");
+    let launcher = apps.join("Claude Profiles.app/Contents");
+    assert!(read(&launcher.join("MacOS/launcher")).contains("desktop --dialog"));
+    // The dialog runs in the background, without a Dock icon.
+    let plist = read(&launcher.join("Info.plist"));
+    assert!(plist.split("<key>LSUIElement</key>").nth(1).unwrap().trim_start().starts_with("<true/>"));
+    assert!(!plist.contains("ClaudeProfileBin"));
+
+    e.ok(&["desktop-app", "vertex", "--dir", dir]);
+    let data: serde_json::Value = serde_json::from_str(&e.ok(&["launcher-data", "--dir", dir])).unwrap();
+    let profiles = data["profiles"].as_array().unwrap();
+    assert!(profiles[0]["app"].is_null());
+    assert!(profiles[1]["app"].as_str().unwrap().ends_with("Claude (Vertex).app"));
+}
+
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn starting_claude_desktop_needs_macos() {
+    let e = Env::with_two_profiles();
+    for args in [
+        &["desktop", "vertex", "--no-app"][..],
+        &["desktop", "--dialog"],
+        &["desktop", "vertex", "--exec"],
+    ] {
+        let out = e.run(args);
+        assert_eq!(out.status.code(), Some(1), "{args:?}");
+        assert!(stderr(&out).contains("only supported on macOS"), "{args:?}: {}", stderr(&out));
+    }
+}
+
+// macOS only: starter apps run `desktop <id> --exec`, which replaces itself with Claude Desktop.
+// A fake Claude.app in the temporary HOME stands in for it.
+#[cfg(target_os = "macos")]
+#[test]
+fn desktop_exec_starts_claude_desktop_in_place() {
+    if Path::new("/Applications/Claude.app").exists() {
+        // It would be found first and started for real.
+        eprintln!("skipped: /Applications/Claude.app is installed");
+        return;
+    }
+    let e = Env::with_two_profiles();
+    let out = e.run(&["desktop", "subscription", "--exec", "--dry-run"]);
+    assert_eq!(out.status.code(), Some(1), "no Claude.app yet");
+    assert!(stderr(&out).contains("Claude.app not found"), "{}", stderr(&out));
+
+    let macos = e.home.join("Applications/Claude.app/Contents/MacOS");
+    fs::create_dir_all(&macos).unwrap();
+    fs::write(macos.join("Claude"), FAKE_CLAUDE).unwrap();
+    fs::set_permissions(macos.join("Claude"), fs::Permissions::from_mode(0o755)).unwrap();
+
+    let so = e.ok(&["desktop", "subscription", "--exec", "--dry-run"]);
+    assert!(so.contains("Applications/Claude.app/Contents/MacOS/Claude"), "{so}");
+    assert!(so.contains("Library/Application Support/Claude-subscription"), "{so}");
+
+    let out = e
+        .cmd()
+        .env("OTEL_EXPORTER_OTLP_ENDPOINT", "http://otel")
+        .args(["desktop", "subscription", "--exec"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    let so = stdout(&out);
+    assert!(so.contains(&format!("CONFIG={}", e.home.join(".claude-subscription").display())), "{so}");
+    assert!(so.contains("PROFILE=subscription"), "{so}");
+    assert!(so.contains("OTEL=unset"), "forbid_env applies: {so}");
+    assert!(so.contains("ARGS=--user-data-dir="), "{so}");
 }
 
 // macOS only: the launcher's window is a Mach-O binary that build.rs compiles with swiftc.

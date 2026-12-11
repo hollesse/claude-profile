@@ -135,6 +135,7 @@ fn exec_in_place(reg: &Registry, name: &str, dry_run: bool) -> Result<()> {
             Err(e) => eprintln!("claude-profile: warning: profile badge not available: {e:#}"),
         }
     }
+    crate::coverage::flush();
     let err = cmd.exec();
     Err(anyhow::anyhow!(err).context(format!("cannot start {}", bin.display())))
 }

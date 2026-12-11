@@ -65,7 +65,10 @@ Mark a breaking change in the changelog as `**Breaking:**` at the start of its l
 cargo test
 cargo clippy --all-targets
 mdbook build docs    # when you touched docs/
+cargo llvm-cov --summary-only   # line coverage; CI fails below 80 % (measured on macOS)
 ```
+
+New code comes with tests that keep the coverage above that line. Prompts are tested through a pseudo terminal in `tests/interactive.rs`. A process that replaces itself with `exec` calls `coverage::flush()` first, or its coverage is lost.
 
 The tests use a temporary `HOME`. Never run commands that write to the real `~/.claude`, `~/.config/claude-profiles` or `/Applications` to try something out; pass `--dir` and a temporary `HOME` instead.
 

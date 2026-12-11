@@ -163,6 +163,7 @@ pub fn launch(reg: &Registry, name: &str, args: &[String]) -> Result<()> {
         );
     }
 
+    crate::coverage::flush();
     let err = cmd.exec();
     Err(anyhow!(err).context(format!("cannot start {}", bin.display())))
 }

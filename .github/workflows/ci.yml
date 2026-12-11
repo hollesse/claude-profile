@@ -35,3 +35,32 @@ jobs:
         run: cargo test --locked
       - name: Clippy
         run: cargo clippy --all-targets --locked
+
+  coverage:
+    # Line coverage of the tests, measured on macOS, where the desktop code is compiled in.
+    # Below the threshold the check fails and blocks the merge (with branch protection).
+    runs-on: macos-latest
+    env:
+      MIN_LINE_COVERAGE: 80
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup component add llvm-tools-preview
+      - uses: taiki-e/install-action@cargo-llvm-cov
+      - name: Coverage
+        run: |
+          mkdir -p coverage
+          cargo llvm-cov --locked --no-report
+          cargo llvm-cov report --summary-only | tee coverage/summary.txt
+          cargo llvm-cov report --json --output-path coverage/coverage.json
+          {
+            echo "### Test coverage (macOS)"
+            echo '```'
+            cat coverage/summary.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          cargo llvm-cov report --fail-under-lines "$MIN_LINE_COVERAGE"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coverage
+          path: coverage

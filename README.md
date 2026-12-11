@@ -83,6 +83,14 @@ cargo clippy --all-targets
 The tests run against a temporary `HOME` and never touch the real `~/.claude`.
 
 [CI](.github/workflows/ci.yml) runs them on macOS and Linux for every push to `main` and every pull request.
+It also measures the line coverage on macOS and fails below 80 %. To measure locally:
+
+```sh
+cargo install cargo-llvm-cov
+cargo llvm-cov --summary-only
+```
+
+The prompts are tested in a pseudo terminal (`tests/interactive.rs`). The parts only a real Mac can show – the launcher window, starter apps in the Dock, Claude Desktop instances – are covered by the manual [macOS smoke workflow](.github/workflows/macos-smoke.yml) (`gh workflow run macos-smoke.yml`), which uploads screenshots.
 
 The documentation sources live in [`docs/src`](docs/src/SUMMARY.md). Preview them locally with [mdBook](https://rust-lang.github.io/mdBook/):
 

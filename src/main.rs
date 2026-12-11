@@ -3,6 +3,7 @@ mod badge;
 mod block;
 mod color;
 mod completions;
+mod coverage;
 mod desktop;
 mod envrc;
 mod error;

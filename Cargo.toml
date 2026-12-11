@@ -18,7 +18,12 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
 [dev-dependencies]
+rexpect = "0.7.2"
 tempfile = "3"
+
+[lints.rust]
+# Set by `cargo llvm-cov`, see src/coverage.rs.
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(coverage)"] }
 
 [profile.release]
 strip = true
