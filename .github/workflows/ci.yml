@@ -33,6 +33,12 @@ jobs:
         run: rustc --version && cargo --version
       - name: Test
         run: cargo test --locked
+      - name: Launcher tests (Swift)
+        # The new-profile logic of the launcher window, without a window.
+        if: runner.os == 'macOS'
+        run: |
+          swiftc launcher/NewProfile.swift launcher/tests/main.swift -o "$RUNNER_TEMP/launcher-tests"
+          "$RUNNER_TEMP/launcher-tests"
       - name: Clippy
         run: cargo clippy --all-targets --locked
 

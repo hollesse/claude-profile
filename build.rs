@@ -1,4 +1,4 @@
-//! Compiles the window of “Claude Profiles.app” (launcher/Launcher.swift) and puts the
+//! Compiles the window of “Claude Profiles.app” (launcher/*.swift) and puts the
 //! binary into OUT_DIR; src/desktop.rs embeds it.
 //!
 //! Without macOS or without `swiftc` an empty file is created. `claude-profile launcher` then
@@ -8,11 +8,13 @@ use std::path::PathBuf;
 use std::process::Command;
 
 fn main() {
-    const SOURCE: &str = "launcher/Launcher.swift";
+    const SOURCES: &[&str] = &["launcher/Launcher.swift", "launcher/NewProfile.swift"];
     // Set for release builds: a macOS build without the launcher window fails instead of
     // falling back to the simple dialog.
     const REQUIRE: &str = "CLAUDE_PROFILE_REQUIRE_LAUNCHER_UI";
-    println!("cargo:rerun-if-changed={SOURCE}");
+    for source in SOURCES {
+        println!("cargo:rerun-if-changed={source}");
+    }
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-env-changed={REQUIRE}");
 
@@ -32,7 +34,7 @@ fn main() {
             // writable (Homebrew's build sandbox).
             .arg("-module-cache-path")
             .arg(out.with_file_name("swift-module-cache"))
-            .arg(SOURCE)
+            .args(SOURCES)
             .arg("-o")
             .arg(&out)
             .status()
