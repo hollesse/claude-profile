@@ -354,23 +354,30 @@ struct NewProfileForm: View {
                     .foregroundStyle(.secondary)
             }
 
-            Form {
-                Section {
-                    TextField("Name", text: $request.name, prompt: Text("e.g. personal, vertex, acme"))
-                        .onChange(of: request.name) { name in
-                            if !templateTouched {
-                                request.removeSubscriptionVariables = name.lowercased() == "subscription"
+            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 14, verticalSpacing: 16) {
+                GridRow {
+                    Text("Name").gridColumnAlignment(.trailing)
+                    VStack(alignment: .leading, spacing: 4) {
+                        TextField("Name", text: $request.name, prompt: Text("e.g. personal, vertex, acme"))
+                            .labelsHidden()
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 260)
+                            .onChange(of: request.name) { name in
+                                if !templateTouched {
+                                    request.removeSubscriptionVariables = name.lowercased() == "subscription"
+                                }
                             }
+                        if let problem {
+                            Text(problem).font(.caption).foregroundStyle(.red)
+                        } else {
+                            Text("Own folder ~/.claude-\(request.id.isEmpty ? "<name>" : request.id): settings, history, login.")
+                                .font(.caption).foregroundStyle(.secondary)
                         }
-                    if let problem {
-                        Text(problem).font(.caption).foregroundStyle(.red)
-                    } else {
-                        Text("Its own folder ~/.claude-\(request.id.isEmpty ? "<name>" : request.id) with settings, history and login.")
-                            .font(.caption).foregroundStyle(.secondary)
                     }
                 }
 
-                Section {
+                GridRow {
+                    Text("On start, remove")
                     Picker("On start, remove", selection: Binding(
                         get: { request.removeSubscriptionVariables },
                         set: { request.removeSubscriptionVariables = $0; templateTouched = true }
@@ -379,71 +386,82 @@ struct NewProfileForm: View {
                         Text("Nothing (e.g. for Vertex)").tag(false)
                     }
                     .pickerStyle(.radioGroup)
+                    .labelsHidden()
                 }
 
-                Section {
-                    LabeledContent("Badge color") {
-                        HStack(spacing: 8) {
-                            ForEach(model.colors, id: \.self) { color in
-                                Button {
-                                    isCustom = false
-                                    request.bg = color.bg
-                                    request.fg = color.fg
-                                } label: {
-                                    Circle()
-                                        .fill(Color(hex: color.bg))
-                                        .frame(width: 22, height: 22)
-                                        .overlay(Circle().stroke(Color.primary, lineWidth:
-                                            !isCustom && request.bg == color.bg ? 2 : 0))
-                                }
-                                .buttonStyle(.plain)
-                                .help(color.label)
+                GridRow(alignment: .center) {
+                    Text("Badge color")
+                    HStack(spacing: 8) {
+                        ForEach(model.colors, id: \.self) { color in
+                            Button {
+                                isCustom = false
+                                request.bg = color.bg
+                                request.fg = color.fg
+                            } label: {
+                                Circle()
+                                    .fill(Color(hex: color.bg))
+                                    .frame(width: 20, height: 20)
+                                    .padding(3)
+                                    .overlay(Circle().stroke(Color.primary, lineWidth:
+                                        !isCustom && request.bg == color.bg ? 2 : 0))
                             }
-                            ColorPicker("Custom", selection: $custom, supportsOpacity: false)
-                                .labelsHidden()
-                                .help("Custom color")
-                                .onChange(of: custom) { value in
-                                    isCustom = true
-                                    request.bg = value.hex
-                                    request.fg = value.readableText == .black ? "#000000" : "#ffffff"
-                                }
+                            .buttonStyle(.plain)
+                            .help(color.label)
                         }
+                        ColorPicker("Custom color", selection: $custom, supportsOpacity: false)
+                            .labelsHidden()
+                            .help("Custom color")
+                            .onChange(of: custom) { value in
+                                isCustom = true
+                                request.bg = value.hex
+                                request.fg = value.readableText == .black ? "#000000" : "#ffffff"
+                            }
                     }
-                    LabeledContent("Preview") {
-                        Text(" \(request.name.isEmpty ? "profile" : request.name) ")
-                            .font(.system(.body, design: .monospaced).weight(.bold))
-                            .foregroundStyle(Color(hex: request.fg))
-                            .background(Color(hex: request.bg))
-                    }
+                }
+
+                GridRow(alignment: .center) {
+                    Text("Preview")
+                    Text(" \(request.name.isEmpty ? "profile" : request.name) ")
+                        .font(.system(.body, design: .monospaced).weight(.bold))
+                        .foregroundStyle(Color(hex: request.fg))
+                        .padding(.vertical, 2)
+                        .background(Color(hex: request.bg), in: RoundedRectangle(cornerRadius: 4))
                 }
 
                 if model.claudeDir == "real" {
-                    Section {
-                        Picker("Your existing ~/.claude", selection: $request.existingDir) {
+                    GridRow {
+                        Text("Existing ~/.claude")
+                        Picker("Existing ~/.claude", selection: $request.existingDir) {
                             Text("Adopt it as this profile").tag(NewProfile.ExistingDir.adopt)
                             Text("Keep it, start the profile empty").tag(NewProfile.ExistingDir.keep)
                         }
                         .pickerStyle(.radioGroup)
+                        .labelsHidden()
                     }
                 } else if model.claudeDir == "missing" && !model.profiles.isEmpty {
-                    Section {
+                    GridRow {
+                        Text("~/.claude points to")
                         Picker("~/.claude points to", selection: $request.linkTarget) {
                             Text("the new profile").tag("")
                             ForEach(model.profiles) { Text($0.name).tag($0.id) }
                         }
+                        .labelsHidden()
+                        .fixedSize()
                     }
                 } else if model.claudeDir == "other" {
-                    Text("~/.claude is neither a folder nor a symlink – please resolve that first.")
-                        .font(.callout).foregroundStyle(.red)
+                    GridRow {
+                        Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
+                        Text("~/.claude is neither a folder nor a symlink – please resolve that first.")
+                            .font(.callout).foregroundStyle(.red)
+                    }
                 }
 
-                Section {
-                    Toggle("Install the starter app “Claude (\(request.name.isEmpty ? "…" : request.name))”",
-                           isOn: $installApp)
+                GridRow {
+                    Text("Starter app")
+                    Toggle("Install “Claude (\(request.name.isEmpty ? "…" : request.name)).app”", isOn: $installApp)
                 }
             }
-            .formStyle(.grouped)
-            .scrollDisabled(true)
+            .frame(maxWidth: .infinity, alignment: .leading)
 
             HStack {
                 if model.isBusy { ProgressView().controlSize(.small) }

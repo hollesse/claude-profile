@@ -75,6 +75,13 @@ jobs:
           CLAUDE_PROFILE_LAUNCHER_SNAPSHOT="$OUT/launcher-profiles.png" "$LAUNCHER"
           CLAUDE_PROFILE_LAUNCHER_VIEW=new-profile \
             CLAUDE_PROFILE_LAUNCHER_SNAPSHOT="$OUT/launcher-new-profile.png" "$LAUNCHER"
+          # A newcomer: no profiles yet, but a ~/.claude of their own – the form asks what to do
+          # with it.
+          FRESH=$(mktemp -d)
+          mkdir -p "$FRESH/.claude"
+          HOME="$FRESH" CLAUDE_PROFILE_LAUNCHER_SNAPSHOT="$OUT/launcher-empty.png" "$LAUNCHER"
+          HOME="$FRESH" CLAUDE_PROFILE_LAUNCHER_VIEW=new-profile \
+            CLAUDE_PROFILE_LAUNCHER_SNAPSHOT="$OUT/launcher-new-profile-real-dir.png" "$LAUNCHER"
           ls -la "$OUT"/launcher-*.png
           open "$HOME/Applications/Claude Profiles.app"
           sleep 8
