@@ -85,19 +85,47 @@ jobs:
       - name: Claude Desktop per profile
         if: github.event_name == 'push' || inputs.claude_desktop
         run: |
+          # An instance counts as started once Claude Desktop has created its data folder.
+          wait_for_data_dir() {
+            local dir="$HOME/Library/Application Support/Claude-$1"
+            for i in $(seq 1 90); do
+              if [ -d "$dir" ]; then echo "$1: data folder after ${i}s"; return 0; fi
+              sleep 1
+            done
+            echo "::error::$1: no data folder after 90s ($dir)"
+            return 1
+          }
+          status=0
           # Through the starter app (profile icon in the Dock) and directly (regular icon).
           claude-profile desktop subscription
-          sleep 25
+          wait_for_data_dir subscription || status=1
+          sleep 5
           screencapture -x "$OUT/2-desktop-subscription.png"
           claude-profile desktop vertex --no-app
-          sleep 25
+          wait_for_data_dir vertex || status=1
+          sleep 5
           screencapture -x "$OUT/3-desktop-both.png"
-          ps -axo pid,command | grep -E 'Claude\.app/Contents/MacOS/Claude ' | grep -v grep \
+          # Each profile has its own instance with its own data folder.
+          ps -axo pid,stat,etime,command | grep -E 'Claude\.app/Contents/MacOS/Claude ' | grep -v grep \
             | tee "$OUT/desktop-processes.txt"
-          # Each profile has its own instance and its own data folder.
-          grep -q -- '--user-data-dir=.*Claude-subscription' "$OUT/desktop-processes.txt"
-          grep -q -- '--user-data-dir=.*Claude-vertex' "$OUT/desktop-processes.txt"
-          ls -d "$HOME/Library/Application Support/Claude-"* | tee "$OUT/data-dirs.txt"
+          grep -q -- '--user-data-dir=.*Claude-subscription' "$OUT/desktop-processes.txt" || status=1
+          grep -q -- '--user-data-dir=.*Claude-vertex' "$OUT/desktop-processes.txt" || status=1
+          ls -d "$HOME/Library/Application Support/Claude"* | tee "$OUT/data-dirs.txt"
+          exit $status
+
+      - name: Diagnostics
+        if: failure()
+        run: |
+          ps -axo pid,ppid,stat,etime,command | grep -i -E 'claude|launcher' | grep -v grep \
+            > "$OUT/diag-processes.txt" || true
+          for pid in $(pgrep -f 'Claude\.app/Contents/MacOS/Claude '); do
+            sample "$pid" 3 -file "$OUT/diag-sample-$pid.txt" >/dev/null 2>&1 || true
+          done
+          log show --last 5m --style compact \
+            --predicate 'process == "Claude" OR process == "syspolicyd" OR process == "launchservicesd"' \
+            > "$OUT/diag-log.txt" 2>&1 || true
+          ls -la "$HOME/Library/Application Support" "$HOME/Library/Logs" > "$OUT/diag-dirs.txt" 2>&1 || true
+          cp -R "$HOME/Library/Logs/Claude" "$OUT/diag-claude-logs" 2>/dev/null || true
 
       - name: Collect
         if: always()
