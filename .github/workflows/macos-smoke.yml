@@ -73,11 +73,11 @@ jobs:
           pgrep -lf "Claude Profiles.app" | tee "$OUT/launcher-process.txt"
 
       - name: Install Claude Desktop
-        if: inputs.claude_desktop != false
+        if: github.event_name == 'push' || inputs.claude_desktop
         run: brew install --cask claude
 
       - name: Claude Desktop per profile
-        if: inputs.claude_desktop != false
+        if: github.event_name == 'push' || inputs.claude_desktop
         run: |
           # Through the starter app (profile icon in the Dock) and directly (regular icon).
           claude-profile desktop subscription
