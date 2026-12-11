@@ -74,16 +74,24 @@ jobs:
 
       - name: Install Claude Desktop
         if: github.event_name == 'push' || inputs.claude_desktop
-        run: brew install --cask claude
+        run: |
+          brew install --cask claude
+          # No Gatekeeper dialog on first start, and make `open -a Claude` find the fresh app
+          # (Launch Services does not know it yet right after the install).
+          xattr -dr com.apple.quarantine /Applications/Claude.app || true
+          /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister \
+            -f /Applications/Claude.app
 
       - name: Claude Desktop per profile
         if: github.event_name == 'push' || inputs.claude_desktop
         run: |
           # Through the starter app (profile icon in the Dock) and directly (regular icon).
           claude-profile desktop subscription
+          sleep 25
+          screencapture -x "$OUT/2-desktop-subscription.png"
           claude-profile desktop vertex --no-app
-          sleep 30
-          screencapture -x "$OUT/2-desktop-instances.png"
+          sleep 25
+          screencapture -x "$OUT/3-desktop-both.png"
           ps -axo pid,command | grep -E 'Claude\.app/Contents/MacOS/Claude ' | grep -v grep \
             | tee "$OUT/desktop-processes.txt"
           # Each profile has its own instance and its own data folder.
@@ -94,7 +102,7 @@ jobs:
       - name: Collect
         if: always()
         run: |
-          screencapture -x "$OUT/3-final.png" || true
+          screencapture -x "$OUT/4-final.png" || true
           ditto -c -k --keepParent "$HOME/Applications" "$OUT/Applications.zip" || true
           cp "$HOME/.config/claude-profiles/profiles.json" "$OUT/" || true
 
