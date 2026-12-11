@@ -80,17 +80,31 @@ jobs:
         continue-on-error: true
         run: |
           osascript > "$OUT/launcher-click.txt" 2>&1 <<'APPLESCRIPT'
-          tell application "System Events" to tell process "Claude Profiles"
-            set frontmost to true
-            repeat with el in (entire contents of window 1)
+          on label(el)
+            set parts to {}
+            repeat with prop in {"AXTitle", "AXDescription", "AXValue", "AXIdentifier"}
               try
-                if role of el is "AXButton" and (name of el is "Install only" or description of el is "Install only") then
-                  click el
-                  return "clicked"
-                end if
+                set v to value of attribute prop of el
+                if v is not missing value then set end of parts to (v as text)
               end try
             end repeat
-            return "button not found"
+            return parts
+          end label
+          tell application "System Events" to tell process "Claude Profiles"
+            set frontmost to true
+            set tree to ""
+            set target to missing value
+            repeat with el in (entire contents of window 1)
+              try
+                set r to role of el
+                set l to my label(el)
+                set tree to tree & r & " " & (l as text) & linefeed
+                if r is "AXButton" and target is missing value and l contains "Install only" then set target to el
+              end try
+            end repeat
+            if target is missing value then return "button not found" & linefeed & tree
+            click target
+            return "clicked" & linefeed & tree
           end tell
           APPLESCRIPT
           cat "$OUT/launcher-click.txt"
@@ -140,6 +154,13 @@ jobs:
           grep -q -- '--user-data-dir=.*Claude-subscription' "$OUT/desktop-processes.txt" || status=1
           grep -q -- '--user-data-dir=.*Claude-vertex' "$OUT/desktop-processes.txt" || status=1
           ls -d "$HOME/Library/Application Support/Claude"* | tee "$OUT/data-dirs.txt"
+          # Both run natively, not translated by Rosetta (the starter app is a shell script).
+          for pid in $(pgrep -f 'Claude\.app/Contents/MacOS/Claude '); do
+            sample "$pid" 1 2>/dev/null | grep -E '^(Code Type|Path)' | tee -a "$OUT/desktop-arch.txt"
+          done
+          if grep -q translated "$OUT/desktop-arch.txt"; then
+            echo "::error::Claude Desktop runs under Rosetta"; status=1
+          fi
           exit $status
 
       - name: Diagnostics

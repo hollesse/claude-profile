@@ -4,6 +4,10 @@ All notable changes to `claude-profile` are listed here. The format follows [Kee
 
 ## [Unreleased]
 
+### Fixed
+
+- Claude Desktop started through a starter app (`Claude (<Name>).app`, or `claude-profile desktop <name>`) ran under Rosetta on Apple silicon and took a minute or more to start. `desktop --exec` now starts it natively; existing starter apps benefit without being recreated.
+
 ## [0.3.1] - 2026-11-20
 
 ### Fixed

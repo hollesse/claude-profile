@@ -101,6 +101,20 @@ fn claude_desktop_bin() -> Result<PathBuf> {
         .ok_or_else(|| anyhow::anyhow!("Claude.app not found (neither in /Applications nor in ~/Applications)"))
 }
 
+/// The program and leading arguments that start Claude Desktop natively.
+///
+/// Launch Services starts the starter apps – shell scripts – on Apple silicon under Rosetta, and
+/// that architecture preference survives `exec`: the universal Claude.app would run translated
+/// as x86_64, slow to start and slow to use. `arch -arm64` starts its native slice.
+fn native_launch(bin: &Path) -> Vec<String> {
+    let bin = bin.display().to_string();
+    if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        vec!["/usr/bin/arch".into(), "-arm64".into(), bin]
+    } else {
+        vec![bin]
+    }
+}
+
 /// Replaces the process with Claude Desktop. Started from a starter app, the instance
 /// then belongs to that app for the Dock and carries its icon. Only returns on error.
 fn exec_in_place(reg: &Registry, name: &str, dry_run: bool) -> Result<()> {
@@ -112,12 +126,14 @@ fn exec_in_place(reg: &Registry, name: &str, dry_run: bool) -> Result<()> {
     }
     let bin = claude_desktop_bin()?;
     let data_dir = format!("--user-data-dir={}", user_data_dir(reg, name)?.display());
+    let launch = native_launch(&bin);
     if dry_run {
-        println!("{} {}", sh_quote(&bin.display().to_string()), sh_quote(&data_dir));
+        let words: Vec<String> = launch.iter().chain([&data_dir]).map(|w| sh_quote(w)).collect();
+        println!("{}", words.join(" "));
         return Ok(());
     }
-    let mut cmd = Command::new(&bin);
-    cmd.arg(data_dir);
+    let mut cmd = Command::new(&launch[0]);
+    cmd.args(&launch[1..]).arg(data_dir);
     // Unlike `open`, exec passes on its own environment – so forbid_env applies here too.
     for (key, _) in std::env::vars_os() {
         let Some(key) = key.to_str() else { continue };

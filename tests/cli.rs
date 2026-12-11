@@ -783,9 +783,13 @@ fn starter_app_follows_a_new_display_name() {
     e.ok(&["rename", "vertex", "VERTEX"]);
     let so = e.ok(&["desktop-app", "vertex", "--dir", dir]);
     assert!(so.contains("Claude (VERTEX).app"), "{so}");
-    // Renamed, not duplicated.
-    assert!(apps.join("Claude (VERTEX).app/Contents/Info.plist").is_file());
-    assert!(!apps.join("Claude (Vertex).app").exists());
+    // Renamed, not duplicated – compared by the names in the folder, since `exists` cannot tell
+    // the two apart on a case-insensitive file system (macOS).
+    let names: Vec<_> = fs::read_dir(&apps)
+        .unwrap()
+        .map(|d| d.unwrap().file_name().into_string().unwrap())
+        .collect();
+    assert_eq!(names, ["Claude (VERTEX).app"]);
 }
 
 #[test]
@@ -869,6 +873,10 @@ fn desktop_exec_starts_claude_desktop_in_place() {
     let so = e.ok(&["desktop", "subscription", "--exec", "--dry-run"]);
     assert!(so.contains("Applications/Claude.app/Contents/MacOS/Claude"), "{so}");
     assert!(so.contains("Library/Application Support/Claude-subscription"), "{so}");
+    // Natively on Apple silicon, even when the starter app was started under Rosetta.
+    if cfg!(target_arch = "aarch64") {
+        assert!(so.starts_with("/usr/bin/arch -arm64 "), "{so}");
+    }
 
     let out = e
         .cmd()

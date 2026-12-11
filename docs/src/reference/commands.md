@@ -206,7 +206,7 @@ Starts Claude Desktop as a separate instance for a profile (macOS). Without `NAM
 
 If a starter app for the profile is installed in `/Applications` or `~/Applications` (see [desktop-app](#desktop-app)), the command opens it; the instance then carries the profile icon in the Dock. If it is missing, the command asks in a terminal whether to create it in `/Applications` or to start Claude Desktop without it. Without a terminal and with `--dialog` the question is skipped; if the starter app is missing, the command then starts without it. `--no-app` never uses a starter app and does not ask.
 
-With `--dialog`, a macOS dialog asks for the profile; that is the path of a launcher built without `swiftc`. With `--exec`, the command does not start Claude Desktop through `open` but becomes Claude Desktop itself; that is how the starter apps call it, so the instance carries their icon in the Dock.
+With `--dialog`, a macOS dialog asks for the profile; that is the path of a launcher built without `swiftc`. With `--exec`, the command does not start Claude Desktop through `open` but becomes Claude Desktop itself; that is how the starter apps call it, so the instance carries their icon in the Dock. On Apple silicon it starts the native version through `/usr/bin/arch -arm64`: macOS starts the starter apps under Rosetta, and Claude Desktop would otherwise run translated.
 
 ## desktop-app
 
